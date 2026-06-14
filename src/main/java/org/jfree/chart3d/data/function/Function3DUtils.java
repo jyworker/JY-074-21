@@ -54,8 +54,8 @@ public class Function3DUtils {
      * @param zRange  the z-range to sample ({@code null} not permitted).
      * @param xSamples  the number of x-samples (must be at least 2).
      * @param zSamples  the number of z-samples (must be at least 2).
-     * @param ignoreNaN  if {@code true}, any {@code NaN} values will
-     *     be ignored.
+     * @param ignoreNaN  if {@code true}, any {@code NaN} or infinite values 
+     *     will be ignored.
      * 
      * @return The range ({@code null} in the case that the function 
      *     returns no valid values). 
@@ -74,8 +74,10 @@ public class Function3DUtils {
                 double fracZ = zIndex / (zSamples - 1.0);
                 double z = zRange.value(fracZ);
                 double y = f.getValue(x, z);
-                if (Double.isNaN(y) && ignoreNaN) {
-                    continue;
+                if (ignoreNaN) {
+                    if (Double.isNaN(y) || Double.isInfinite(y)) {
+                        continue;
+                    }
                 }
                 min = Math.min(y, min);
                 max = Math.max(y, max);

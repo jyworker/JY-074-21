@@ -271,16 +271,39 @@ public class SurfaceRenderer extends AbstractXYZRenderer implements XYZRenderer,
                 double y11 = this.function.getValue(x1, z1);
                 double ymm = this.function.getValue(xm, zm);
                 
+                boolean y00Valid = isValidValue(y00);
+                boolean y01Valid = isValidValue(y01);
+                boolean y10Valid = isValidValue(y10);
+                boolean y11Valid = isValidValue(y11);
+                boolean ymmValid = isValidValue(ymm);
+                
+                if (!y00Valid && !y01Valid && !y10Valid && !y11Valid) {
+                    continue;
+                }
+                
+                double colorY = ymmValid ? ymm : 0.0;
+                if (!ymmValid) {
+                    int validCount = 0;
+                    double validSum = 0.0;
+                    if (y00Valid) { validSum += y00; validCount++; }
+                    if (y01Valid) { validSum += y01; validCount++; }
+                    if (y10Valid) { validSum += y10; validCount++; }
+                    if (y11Valid) { validSum += y11; validCount++; }
+                    if (validCount > 0) {
+                        colorY = validSum / validCount;
+                    }
+                }
+                
                 double wx0 = xAxis.translateToWorld(x0, xlen) + xOffset;
                 double wx1 = xAxis.translateToWorld(x1, xlen) + xOffset;
-                double wy00 = yAxis.translateToWorld(y00, ylen) + yOffset;
-                double wy01 = yAxis.translateToWorld(y01, ylen) + yOffset;
-                double wy10 = yAxis.translateToWorld(y10, ylen) + yOffset;
-                double wy11 = yAxis.translateToWorld(y11, ylen) + yOffset;
+                double wy00 = y00Valid ? yAxis.translateToWorld(y00, ylen) + yOffset : Double.NaN;
+                double wy01 = y01Valid ? yAxis.translateToWorld(y01, ylen) + yOffset : Double.NaN;
+                double wy10 = y10Valid ? yAxis.translateToWorld(y10, ylen) + yOffset : Double.NaN;
+                double wy11 = y11Valid ? yAxis.translateToWorld(y11, ylen) + yOffset : Double.NaN;
                 double wz0 = zAxis.translateToWorld(z0, zlen) + zOffset;
                 double wz1 = zAxis.translateToWorld(z1, zlen) + zOffset;
 
-                Color color = this.colorScale.valueToColor(ymm);
+                Color color = this.colorScale.valueToColor(colorY);
                 Object3D obj = new Object3D(color, this.drawFaceOutlines);
                 List<Point3D> pts1 = facePoints1(wx0, wx1, wz0, wz1, wy00, wy01, 
                         wy11, yRange);
@@ -288,12 +311,12 @@ public class SurfaceRenderer extends AbstractXYZRenderer implements XYZRenderer,
                 for (Point3D pt : pts1) {
                     obj.addVertex(pt);
                 }
-                if (count1 == 3) {
-                    obj.addDoubleSidedFace(new int[] {0, 1, 2});
-                } else if (count1 == 4) {
-                    obj.addDoubleSidedFace(new int[] {0, 1, 2, 3});
-                } else if (count1 == 5) {
-                    obj.addDoubleSidedFace(new int[] {0, 1, 2, 3, 4});
+                if (count1 >= 3) {
+                    int[] faceIndices = new int[count1];
+                    for (int i = 0; i < count1; i++) {
+                        faceIndices[i] = i;
+                    }
+                    obj.addDoubleSidedFace(faceIndices);
                 }
                 List<Point3D> pts2 = facePoints2(wx0, wx1, wz0, wz1, wy00, wy11,
                         wy10, yRange);
@@ -301,107 +324,146 @@ public class SurfaceRenderer extends AbstractXYZRenderer implements XYZRenderer,
                 for (Point3D pt : pts2) {
                     obj.addVertex(pt);
                 }
-                if (count2 == 3) {
-                    obj.addDoubleSidedFace(new int[] {count1, count1 + 1, 
-                        count1 + 2});
-                } else if (count2 == 4) {
-                    obj.addDoubleSidedFace(new int[] {count1, count1 + 1, 
-                        count1 + 2, count1 + 3});
-                } else if (count2 == 5) {
-                    obj.addDoubleSidedFace(new int[] {count1, count1 + 1, 
-                        count1 + 2, count1 + 3, count1 + 4});                    
+                if (count2 >= 3) {
+                    int[] faceIndices = new int[count2];
+                    for (int i = 0; i < count2; i++) {
+                        faceIndices[i] = count1 + i;
+                    }
+                    obj.addDoubleSidedFace(faceIndices);
                 }
-                world.add(obj);
+                if (count1 >= 3 || count2 >= 3) {
+                    world.add(obj);
+                }
             }
             
         }        
     }
     
+    private static boolean isValidValue(double v) {
+        return !Double.isNaN(v) && !Double.isInfinite(v);
+    }
+    
     private Point3D intersectPoint(double x0, double y0, double z0, double x1, 
                 double y1, double z1, double yy) {
-        double p = (yy - y0) / (y1 - y0);
+        double denom = y1 - y0;
+        if (denom == 0.0) {
+            return null;
+        }
+        double p = (yy - y0) / denom;
         double x = x0 + p * (x1 - x0);
         double y = y0 + p * (y1 - y0);
         double z = z0 + p * (z1 - z0);
+        if (!isValidValue(x) || !isValidValue(y) || !isValidValue(z)) {
+            return null;
+        }
         return new Point3D(x, y, z);
     }
     
     private List<Point3D> facePoints1(double x0, double x1, double z0, 
             double z1, double y00, double y01, double y11, Range yRange) {
         
+        if (!isValidValue(y00) || !isValidValue(y01) || !isValidValue(y11)) {
+            return new ArrayList<>();
+        }
+        
         List<Point3D> pts = new ArrayList<>(4);
         double ymin = yRange.getMin();
         double ymax = yRange.getMax();
         
         // handle y00
+        Point3D ip;
         if (y00 > yRange.getMax()) {
             if (yRange.contains(y01)) {
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymax));
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y01 < yRange.getMin()) {
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymax));
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymin));
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymax);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else if (yRange.contains(y00)) {
             pts.add(new Point3D(x0, y00, z0));
             if (y01 > yRange.getMax()) {
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymax));
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y01 < yRange.getMin()) {
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymin));
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else { // below the range
             if (yRange.contains(y01)) {
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymin));
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             } else if (y01 > yRange.getMax()) {
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymin));
-                pts.add(intersectPoint(x0, y00, z0, x0, y01, z1, ymax));
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymin);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x0, y00, z0, x0, y01, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             }
         }
         
         // handle y01
         if (y01 > yRange.getMax()) {
             if (yRange.contains(y11)) {
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymax));
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y11 < yRange.getMin()) {
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymax));
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymin));
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else if (yRange.contains(y01)) {
             pts.add(new Point3D(x0, y01, z1));
             if (y11 > yRange.getMax()) {
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymax));                
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y11 < yRange.getMin()) {
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymin));         
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else {
             if (y11 > yRange.getMax()) {
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymin));
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymax));
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (yRange.contains(y11)) {
-                pts.add(intersectPoint(x0, y01, z1, x1, y11, z1, ymin));                
+                ip = intersectPoint(x0, y01, z1, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         }
         
         // handle y11
         if (y11 > yRange.getMax()) {
             if (yRange.contains(y00)) {
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymax));                
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y00 < yRange.getMin()) {
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymax));                
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymin));
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else if (yRange.contains(y11)) {
             pts.add(new Point3D(x1, y11, z1));
             if (y00 > yRange.getMax()) {
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymax));                
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y00 < yRange.getMin()) {
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymin));                
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else {
             if (y00 > yRange.getMax()) {
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymin));                
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymax));                
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (yRange.contains(y00)) {
-                pts.add(intersectPoint(x1, y11, z1, x0, y00, z0, ymin));                
+                ip = intersectPoint(x1, y11, z1, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         }
         return pts;
@@ -410,78 +472,107 @@ public class SurfaceRenderer extends AbstractXYZRenderer implements XYZRenderer,
     private List<Point3D> facePoints2(double x0, double x1, double z0, 
             double z1, double y00, double y11, double y10, Range yRange) {
         
+        if (!isValidValue(y00) || !isValidValue(y11) || !isValidValue(y10)) {
+            return new ArrayList<>();
+        }
+        
         List<Point3D> pts = new ArrayList<>(4);
         double ymin = yRange.getMin();
         double ymax = yRange.getMax();        
+        Point3D ip;
         // handle y00
         if (y00 > yRange.getMax()) {
             if (yRange.contains(y11)) {
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymax));
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y11 < yRange.getMin()) {
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymax));
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymin));
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else if (yRange.contains(y00)) {
             pts.add(new Point3D(x0, y00, z0));
             if (y11 > yRange.getMax()) {
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymax));
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y11 < yRange.getMin()) {
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymin));
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else { // below the range
             if (yRange.contains(y11)) {
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymin));
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
             } else if (y11 > yRange.getMax()) {
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymin));
-                pts.add(intersectPoint(x0, y00, z0, x1, y11, z1, ymax));
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymin);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x0, y00, z0, x1, y11, z1, ymax);
+                if (ip != null) { pts.add(ip); }
             }
         }
         
         // handle y11
         if (y11 > yRange.getMax()) {
             if (yRange.contains(y10)) {
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymax));
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y10 < yRange.getMin()) {
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymax));
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymin));
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymax);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else if (yRange.contains(y11)) {
             pts.add(new Point3D(x1, y11, z1));
             if (y10 > yRange.getMax()) {
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymax));                
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y10 < yRange.getMin()) {
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymin));         
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else {
             if (y10 > yRange.getMax()) {
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymin));
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymax));
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymin);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (yRange.contains(y10)) {
-                pts.add(intersectPoint(x1, y11, z1, x1, y10, z0, ymin));                
+                ip = intersectPoint(x1, y11, z1, x1, y10, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         }
         
         // handle y10
         if (y10 > yRange.getMax()) {
             if (yRange.contains(y00)) {
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymax));                
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y00 < yRange.getMin()) {
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymax));                
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymin));
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else if (yRange.contains(y10)) {
             pts.add(new Point3D(x1, y10, z0));
             if (y00 > yRange.getMax()) {
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymax));                
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (y00 < yRange.getMin()) {
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymin));                
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         } else {
             if (y00 > yRange.getMax()) {
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymin));                
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymax));                
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymax);
+                if (ip != null) { pts.add(ip); }
             } else if (yRange.contains(y00)) {
-                pts.add(intersectPoint(x1, y10, z0, x0, y00, z0, ymin));                
+                ip = intersectPoint(x1, y10, z0, x0, y00, z0, ymin);
+                if (ip != null) { pts.add(ip); }
             }
         }
         
